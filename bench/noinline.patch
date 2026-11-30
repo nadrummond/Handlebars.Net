@@ -1,0 +1,18 @@
+diff --git a/source/Handlebars/Collections/FixedSizeDictionary.cs b/source/Handlebars/Collections/FixedSizeDictionary.cs
+index 83fd27e..d96ba83 100644
+--- a/source/Handlebars/Collections/FixedSizeDictionary.cs
++++ b/source/Handlebars/Collections/FixedSizeDictionary.cs
+@@ -426,8 +426,12 @@ namespace HandlebarsDotNet.Collections
+         {
+             unchecked { ++_version; }
+ 
+-            if (_version != 0) return;
++            if (_version == 0) Wrap();
++        }
+ 
++        [MethodImpl(MethodImplOptions.NoInlining)]
++        private void Wrap()
++        {
+             Array.Clear(_entries, 0, _entries.Length);
+             Array.Clear(_indexes, 0, _indexes.Length);
+             _version = 1;

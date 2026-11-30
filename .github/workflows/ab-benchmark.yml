@@ -1,0 +1,76 @@
+name: A/B benchmark - FixedSizeDictionary version wrap
+
+# Runs master (11a2daa), #704 (ddb1260) and #704 with the wrap moved into a NoInlining method on
+# the same runner, so runner hardware can't differ between them. Passes run in the order
+# master, pr, noinline, noinline, pr, master: averaging each variant's two passes cancels linear
+# drift, and master's two passes measure the run-to-run noise.
+
+on:
+  push:
+    branches: [ bench/fixed-size-dictionary-ab ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MASTER_SHA: 11a2daa427b138006cfc2258d3e72ef43ce7e86c
+  PR_SHA: ddb1260d4b7099d1f4a84abd76daf3f68c8c39d4
+
+jobs:
+  ab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+              6.0.x
+              10.0.x
+
+      - name: Runner
+        run: |
+          lscpu | grep -E '^(Model name|CPU\(s\))'
+          dotnet --version
+
+      - name: Prepare variants
+        run: |
+          git fetch --no-tags origin fix/fixed-size-dictionary-version-wrap
+          test "$(git rev-parse FETCH_HEAD)" = "$PR_SHA"
+          git worktree add "$RUNNER_TEMP/master" "$MASTER_SHA"
+          git worktree add "$RUNNER_TEMP/pr" "$PR_SHA"
+          git worktree add "$RUNNER_TEMP/noinline" "$PR_SHA"
+          git -C "$RUNNER_TEMP/noinline" apply "$GITHUB_WORKSPACE/bench/noinline.patch"
+          git -C "$RUNNER_TEMP/noinline" diff --stat
+
+      - name: Build variants
+        run: |
+          for v in master pr noinline; do
+            dotnet build "$RUNNER_TEMP/$v/source/Handlebars.Benchmark" -c Release -f net10.0 -nologo -v q
+          done
+
+      - name: Run passes
+        run: |
+          i=0
+          for v in master pr noinline noinline pr master; do
+            i=$((i+1))
+            echo "::group::pass $i: $v"
+            (cd "$RUNNER_TEMP/$v/source/Handlebars.Benchmark" &&
+              dotnet run -c Release -f net10.0 --no-build -- --filter '*' --join --exporters json \
+                --artifacts "$RUNNER_TEMP/results/$i-$v")
+            echo "::endgroup::"
+          done
+
+      - name: Summarize
+        run: python3 bench/summarize.py "$RUNNER_TEMP/results" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ab-results
+          path: ${{ runner.temp }}/results/**/results/
